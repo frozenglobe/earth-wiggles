@@ -3,9 +3,7 @@ import numpy as np
 import pandas as pd
 from scipy.signal import windows
 from scipy.signal import butter, filtfilt, detrend, correlate, fftconvolve
-from scipy.fft import fft, fftfreq
-from obspy import read, Trace, Stream
-import h5py
+from obspy import read, Stream
 
 wrap_phase = lambda phi: (phi + np.pi) % (2 * np.pi) - np.pi
 

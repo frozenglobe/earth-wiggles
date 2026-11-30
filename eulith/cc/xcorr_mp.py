@@ -5,15 +5,14 @@ import pandas as pd
 from eulith import pair_xcorr
 
 
-for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ[v] = "1"
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[v] = "1"
 
 njob_xc = 8
 
-pairs_df = pd.read_csv("/space/jhyl3/prod/cc/pairs_df_50ev.csv").iloc[:16]
+pairs_df = pd.read_csv("/space/jhyl3/prod/cc/pairs_df_50ev.csv").iloc[:1000]
 wt = "Ra"
 pairs_dir = "/space/jhyl3/prod/cc/pairs_z10"
-write_dir = "/space/jhyl3/script_tests/cc/rewrite/pvtas_prod_out_t6"
+write_dir = "/space/jhyl3/script_tests/cc/rewrite/pvtas_prod_out_t7"
 Path(write_dir).mkdir(parents=True, exist_ok=True)
 
 # global
@@ -40,10 +39,8 @@ def read_pairs(buffer_out:mp.Queue,
     
     """
     print(f"    >> reader start :: {os.getpid()}")
-    for pair in pairs_df.pair:
-        buffer_out.put(pair)
-    for _ in range(njob_xc):
-        buffer_out.put(None)
+    for pair in pairs_df.pair: buffer_out.put(pair)
+    for _ in range(njob_xc): buffer_out.put(None)
     print(f"    >> reader done :: {os.getpid()}")
     return
 

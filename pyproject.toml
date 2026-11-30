@@ -15,7 +15,8 @@ dependencies = ["numpy",
                 "matplotlib", 
                 "basemap", 
                 "fortranformat",
-                "duckdb"]
+                "duckdb",
+                "h5py"]
 
 [tool.setuptools.packages.find]
 include = ["eulith*"]
