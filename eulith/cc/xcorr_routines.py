@@ -73,7 +73,9 @@ def pair_xcorr(pair:str,
                fmax:float, nfmax:int,
                guide_type:int,
                verbose:bool=False,
-               timeit:bool=False) -> int:
+               timeit:bool=False,
+               overwrite_existing:bool=True,
+               nev_max:None|int=None) -> int:
 
     """
     Perform the cross-correlation for all events in a station pair and write the results to an h5 file
@@ -106,6 +108,9 @@ def pair_xcorr(pair:str,
 
     :param timeit: whether to time the function execution
     :type timeit: bool
+    :param nev_max: [DEBUGGING] maximum number of events to process for the station pair
+    :type nev_max: int
+
 
     :return: number of events processed for the station pair
     :rtype: int
@@ -115,7 +120,7 @@ def pair_xcorr(pair:str,
     
     pair_evs_path = generate_paev_path(pairs_dir, pair, wt)
     pair_evs, intrstn_dist_km, epidist_km = read_pair_evs(pair_evs_path)
-    pair_evs = pair_evs.iloc[:20]
+    if isinstance(nev_max, int): pair_evs = pair_evs.head(nev_max)
     n_ev = len(pair_evs)
     write_dir = write_dir.rstrip("/")
     write_h5 = f"{write_dir}/{pair}.h5"
@@ -138,6 +143,17 @@ def pair_xcorr(pair:str,
         hfile.attrs['intrstn_dist_km'] = intrstn_dist_km
         hfile.attrs['epidist_km'] = epidist_km
 
+        if overwrite_existing and wt in hfile:
+            grp = hfile[wt]
+            evids = pair_evs['evid']
+            existing_evids = set(grp.keys()) & set(evids)
+            if existing_evids: 
+                if verbose: 
+                    print(f"[pair_xcorr] Overwriting existing events in {pair}.h5: {len(existing_evids)}")
+                for evid in existing_evids:
+                    del grp[f"{evid}"]
+            
+
         for ev in pair_evs.itertuples():
             try: 
                 f_list, arg_list, reference = ev_xcorr(ev=ev,
@@ -153,11 +169,12 @@ def pair_xcorr(pair:str,
                 continue
         
             hfile.create_dataset(f"{wt}/{ev.evid}", (3, len(f_list)), 
-                                data=np.array([f_list, arg_list, reference]))
+                                     data=np.array([f_list, arg_list, reference]))
             dset = hfile[f"{wt}/{ev.evid}"]
             dset.attrs['flim'] = (f_list[0], f_list[-1])
             dset.attrs['nf'] = len(f_list)
             dset.attrs['gamma'] = gamma
+            dset.attrs['creation_time'] = time.strftime("%y%m%d_%H%M%S", time.gmtime())
 
             
     if timeit: 

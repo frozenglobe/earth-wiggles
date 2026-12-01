@@ -23,7 +23,8 @@ def generate_paev_path(master_dir:str,
     out = f"{master_dir}/{pair.split('_')[0]}/{pair}/{pair}.{wt}.lst"
     return out
 
-def read_pair_evs(pair_evs_path:str) -> tuple[pd.DataFrame, float]:
+def read_pair_evs(pair_evs_path:str,
+                  output_full:bool=False) -> tuple[pd.DataFrame, float]:
     header_names = ['s1', 'nw1', 's2', 'nw2', 
                     'evid', 
                     's1_s2', 's2_s1', 's1_s2_dist', 
@@ -36,8 +37,8 @@ def read_pair_evs(pair_evs_path:str) -> tuple[pd.DataFrame, float]:
     intrstn_dist_km = full['s1_s2_dist'].iloc[0] * np.pi / 180 * 6371 # convert degrees to km
     epidist_km = full['s1_ev_dist'].iloc[0] * np.pi / 180 * 6371 # convert degrees to km
     condensed = full[['evid', 'direction', 'path1', 'path2']]
-
-    return condensed, intrstn_dist_km, epidist_km
+    if output_full: return full
+    else: return condensed, intrstn_dist_km, epidist_km
 
 def butter3(lcp:float=800., 
             hcp:float=4., 
@@ -73,7 +74,7 @@ def _preprocess_traces(st: Stream,
     pass in a Stream of (two) traces. resample to dt. trim traces to common 
     start time and end time (determined by the shortest trace) and filter & 
     detrend using _preprocess_trace(). outputs a list of processed traces, the 
-    trace length, and common start time (new_b; relative to event origin time)
+    trace length, and common start time (b_new; relative to event origin time)
 
     :type st: obspy.Stream
     :param st: input Stream of traces
@@ -88,7 +89,7 @@ def _preprocess_traces(st: Stream,
 
     :return tr_data: list of processed traces (np.ndarray)
     :return tr_len: length of the processed traces (all traces are the same length)
-    :return new_b: common start time of the processed traces (relative to event origin time)
+    :return b_new: common start time of the processed traces (relative to event origin time)
     """
     tr_data = []
     b_new = np.max([*[tr.stats.sac.b for tr in st], b_new])
@@ -107,7 +108,7 @@ def _preprocess_traces(st: Stream,
 
 def preprocess_traces(path1:str, path2:str, 
                       dt:float=1., 
-                      new_b:float=-120.) -> tuple[list, int, float, float]:
+                      b_new:float=-120.) -> tuple[list, int, float, float]:
     """
     wrapper for _process_traces(). Reads in two SAC files and returns the 
     processed traces. 
@@ -118,12 +119,12 @@ def preprocess_traces(path1:str, path2:str,
     :param path2: path to second SAC file
     :type dt: float
     :param dt: sampling interval
-    :type new_b: float
-    :param new_b: common start time (relative to event origin time)
+    :type b_new: float
+    :param b_new: common start time (relative to event origin time)
     """
     st = read(path1) + read(path2)
     butter_filt = butter3(dt=dt)
-    trs, npts, b = _preprocess_traces(st, butter_filt, dt=dt, new_b=new_b)
+    trs, npts, b = _preprocess_traces(st, butter_filt, dt=dt, b_new=b_new)
     return trs, npts, b, dt
 
 def calculate_maxlag(npts:int, 
