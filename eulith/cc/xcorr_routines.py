@@ -56,7 +56,7 @@ def ev_xcorr(ev:pd.Series,
         idx_xc_max = (zl_ts / dt + intrstn_dist_km / reference / dt).astype(int)
     elif guide_type == 2:
         idx_fw = calculate_idx_fw(zl_ts, dt, intrstn_dist_km, nxc, bounds)
-        idx_xc_max = generate_sliding_window(xc_conv_grid, idx_fw)
+        idx_xc_max = max_in_window(xc_conv_grid, idx_fw)
     
     arg_list = xc_extract(omega_col, idx_xc_max, xc_conv_grid, nxc, dt, zl_ts, dfmft, nf, gammaw)
 
@@ -111,8 +111,7 @@ def pair_xcorr(pair:str,
     :rtype: int
     """
 
-    if timeit: 
-        pair_start_time = time.time()
+    if timeit: pair_start_time = time.time()
     
     pair_evs_path = generate_paev_path(pairs_dir, pair, wt)
     pair_evs, intrstn_dist_km, epidist_km = read_pair_evs(pair_evs_path)

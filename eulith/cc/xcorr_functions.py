@@ -5,6 +5,12 @@ from scipy.signal import windows
 from scipy.signal import butter, filtfilt, detrend, correlate, fftconvolve
 from obspy import read, Stream
 
+"""
+Python implementation of the EQCC routines originally developed by Thomas Meier
+Meier et al. (2004), GJI, 156, 45-58
+Adapted from the original MATLAB scripts (e.g., pvtas.m, pvts62a.m) 
+"""
+
 wrap_phase = lambda phi: (phi + np.pi) % (2 * np.pi) - np.pi
 
 def generate_paev_path(master_dir:str,
@@ -62,7 +68,7 @@ def _preprocess_trace(tr:np.ndarray, butter_filt:tuple) -> np.ndarray:
 def _preprocess_traces(st: Stream,
                        butter_filt:tuple,
                        dt:float=1.,
-                       new_b:float=-120.) -> tuple[list, int, float]:
+                       b_new:float=-120.) -> tuple[list, int, float]:
     """
     pass in a Stream of (two) traces. resample to dt. trim traces to common 
     start time and end time (determined by the shortest trace) and filter & 
@@ -75,18 +81,21 @@ def _preprocess_traces(st: Stream,
     :param butter_filt: tuple of (b, a) coefficients for the bandpass; generate using butter3()
     :type dt: float
     :param dt: sampling interval
-    :type new_b: float
-    :param new_b: common start time (relative to event origin time)
+    :type b_new: float
+    :param b_new: common start time (relative to event origin time)
+
+    :raise ValueError: if processed traces have length < 1
 
     :return tr_data: list of processed traces (np.ndarray)
     :return tr_len: length of the processed traces (all traces are the same length)
     :return new_b: common start time of the processed traces (relative to event origin time)
     """
     tr_data = []
+    b_new = np.max([*[tr.stats.sac.b for tr in st], b_new])
     for tr in st:
         if tr.stats.delta not in [int(dt), float(dt)]: tr.resample(dt)
         b_loc = tr.stats.sac.b
-        tr_data.append(tr.data[int((new_b - b_loc)/dt):])
+        tr_data.append(tr.data[int((b_new - b_loc)/dt):])
     tr_len = min([len(tr) for tr in tr_data])
     tr_data = [tr[:tr_len] for tr in tr_data]
     tr_data = [_preprocess_trace(tr, butter_filt) for tr in tr_data]
@@ -94,7 +103,7 @@ def _preprocess_traces(st: Stream,
     if tr_len < 1: 
         raise ValueError(f"Processed traces have length < 1.")
 
-    return tr_data, tr_len, new_b
+    return tr_data, tr_len, b_new
 
 def preprocess_traces(path1:str, path2:str, 
                       dt:float=1., 
@@ -209,6 +218,9 @@ def generate_xcf(nxc:int, dt:float, fmax:float, nfmax:int):
 def generate_pvref(f_list:np.ndarray,
                    pvref_read:np.ndarray):
     """
+    output `reference` into `ev_xcorr()` in `xcorr_routines.py`; 
+    output `bounds` into `calculate_idx_fw()`
+    
     Usage: 
     >>> mineos_outpath = "/space/jhyl3/script_tests/cc/mineos/test/pv_AK135_50"
     # Generate a reference curve using MINEOS 
@@ -218,103 +230,105 @@ def generate_pvref(f_list:np.ndarray,
     :type f_list: np.ndarray
     :param f_list: array of frequencies for which to generate the reference bounds
     
+    :return reference: list (np.ndarray) of reference phase velocities corresponding to f_list
+    :return bounds: shape `(2, len(f_list))` array of lower and upper bounds for the reference phase velocities
     """
-    # gpvr_start = time.process_time_ns()
-    pvfreq = 1/pvref_read[::-1, 0]
-    pvref = pvref_read[::-1, 1]/1000
-    # pvref = np.column_stack((pvfreq, pvref_read[::-1, 1]/1000))
+    pvfreq = 1.0 / pvref_read[::-1, 0]
+    pvref = pvref_read[::-1, 1] / 1000.0
 
-    f_intp = f_list[(f_list >= pvfreq[0]) & (f_list <= pvfreq[-1])]
-    pvref_intp = np.interp(f_intp, pvfreq, pvref)
-    
-    # to extrapolate
-    f_left = f_list[f_list < f_intp[0]]
-    f_right = f_list[f_list > f_intp[-1]]
+    buffer = 0.5  # km/s
+    offsets = np.array([-buffer, 0.0, buffer])[:, None]  # lower, ref, upper
 
-    buffer = 0.5 # in km/s
-    to_concat_upper = [pvref_intp+buffer]
-    to_concat = [pvref_intp]
-    to_concat_lower = [pvref_intp-buffer]
+    left_mask = f_list < pvfreq[0]
+    right_mask = f_list > pvfreq[-1]
+    mid_mask = ~(left_mask | right_mask)
 
-    if f_right.size > 0: 
-    # right linear
-        fref_r = f_intp[-2:]
-        pvref_r = pvref_intp[-2:]
-        pv_right = []
-        for inc in [buffer, 0, -buffer]:
-            if inc > 0: grad_modifier = 1.4
-            elif inc < 0: grad_modifier = 0.6
-            else: grad_modifier = 1.0
-            pvref_r_loc = pvref_r + inc
-            right_grad_ref = (pvref_r_loc[1] - pvref_r_loc[0]) / (fref_r[1] - fref_r[0])
-            pv_right.append(right_grad_ref*grad_modifier * (f_right - fref_r[0]) + pvref_r_loc[0])
-        to_concat_upper.append(pv_right[0])
-        to_concat.append(pv_right[1])
-        to_concat_lower.append(pv_right[2])
-        
-    if f_left.size > 0:
-        fref_l = f_intp[:2]
-        pvref_l = pvref_intp[:2]
-        pv_left = []
-        for inc in [buffer, 0, -buffer]:
-            if inc > 0: grad_modifier = 1.2
-            elif inc < 0: grad_modifier = 0.4
-            else: grad_modifier = 1.0
-            pvref_l_loc = pvref_l + inc
-            left_grad_ref = (pvref_l_loc[1] - pvref_l_loc[0]) / (np.log10(fref_l[1]) - np.log10(fref_l[0]))
-            pv_left.append(left_grad_ref*grad_modifier * (np.log10(f_left) - np.log10(fref_l[0])) + pvref_l_loc[0])
+    f_mid = f_list[mid_mask]
+    pv_mid = np.interp(f_mid, pvfreq, pvref)
 
-        to_concat_upper.insert(0, pv_left[0])
-        to_concat.insert(0, pv_left[1])
-        to_concat_lower.insert(0, pv_left[2])
+    curves = np.empty((3, f_list.size), dtype=float)
+    curves[:, mid_mask] = pv_mid + offsets
 
-    upper_bound = np.concatenate(to_concat_upper)
-    reference = np.concatenate(to_concat)
-    lower_bound = np.concatenate(to_concat_lower)
-    bounds = np.vstack((lower_bound, upper_bound))
-    # print(f"refcurve cpu time: {(time.process_time_ns() - gpvr_start):} ns")
+    if np.any(right_mask):
+        grad_r = (pv_mid[-1] - pv_mid[-2]) / (f_mid[-1] - f_mid[-2])
+        mod_r = np.array([0.6, 1.0, 1.4])[:, None]
+        curves[:, right_mask] = (
+            grad_r * mod_r * (f_list[right_mask] - f_mid[-1]) + pv_mid[-1] + offsets
+        )
+
+    if np.any(left_mask):
+        log_f_l = np.log10(f_mid[:2])
+        grad_l = (pv_mid[1] - pv_mid[0]) / (log_f_l[1] - log_f_l[0])
+        mod_l = np.array([0.4, 1.0, 1.2])[:, None]
+        curves[:, left_mask] = (
+            grad_l * mod_l * (np.log10(f_list[left_mask]) - log_f_l[0]) + pv_mid[0] + offsets
+        )
+
+    reference = curves[1]
+    bounds = curves[[0, 2]]
     return reference, bounds
 
-def calculate_idx_fw(zl_ts:float, 
+def calculate_idx_fw(bounds:tuple|np.ndarray,
+                     zl_ts:float, 
                      dt:float, 
                      intrstn_dist_km:float, 
-                     nxc:int, 
-                     bounds:tuple|np.ndarray) -> tuple[int, int]:
+                     nxc:int) -> tuple[np.ndarray, np.ndarray]:
     """
+    calculate the index of the filter window for the CCF; 
+    we only consider positive time lags because of causality;
+    fixed or sliding window depending on the bounds input;
+    output into `max_in_window()`; 
+    mod short for modification; 
+    type tracking. 
+
     Usage:
-    >>> bounds = (1.5, 99999.) # lower and upper bounds for the velocity in km/s
-    >>> bounds = generate_pvref(f_list, mineos_outpath)[1] # use computed reference bounds
+    >>> bounds:tuple = (1.5, 99999.) # lower and upper bounds for the velocity in km/s
+    >>> bounds:np.ndarray = generate_pvref(f_list, mineos_outpath)[1] # use computed reference bounds
     
+    :param bounds: either a tuple of (lower_bound, upper_bound) or a 2D array of reference bounds;
+        the latter output from `generate_pvref()`
+    :type bounds: tuple[float, float] | np.ndarray
+    :param zl_ts: time of zero lag in seconds
+    :type zl_ts: float
+    :param dt: sampling interval in seconds
+    :type dt: float
+    :param intrstn_dist_km: interstation distance in km
+    :type intrstn_dist_km: float
+    :param nxc: number of points in the CCF
+    :type nxc: int
+
+    :return idx_fw: tuple of two arrays, each containing the start and end indices of the filter window
+    :rtype: tuple[np.ndarray, np.ndarray]
     """
-    idx_fw_0 = int(np.floor(zl_ts/dt))
-    mod_1 = np.floor(intrstn_dist_km / bounds[1] / dt)
-    mod_2 = np.ceil(intrstn_dist_km / bounds[0] / dt)
-    if isinstance(bounds, tuple):
-        idx_fw_1 = idx_fw_0 + int(mod_1)
-        idx_fw_2 = idx_fw_0 + int(mod_2)
-    elif isinstance(bounds, np.ndarray):
-        idx_fw_1 = idx_fw_0 + mod_1.astype(int)
-        idx_fw_2 = idx_fw_0 + mod_2.astype(int)
-    idx_fw_2 = [np.min([i, nxc]) for i in idx_fw_2] # make sure trace length not exceeded
-    idx_fw = (idx_fw_1, idx_fw_2)
+    idx_fw_0:int = int(np.floor(zl_ts/dt))
+    mod_1:np.int64|np.ndarray = np.floor(intrstn_dist_km / bounds[1] / dt).astype(int)
+    mod_2:np.int64|np.ndarray = np.ceil(intrstn_dist_km / bounds[0] / dt).astype(int)
+    idx_fw_1:np.ndarray = np.broadcast_to(idx_fw_0 + mod_1, nxc)
+    idx_fw_2:np.ndarray = np.broadcast_to(np.minimum((idx_fw_0 + mod_2), nxc), nxc)
+        # minimum so xcorr length not exceeded
+    return (idx_fw_1, idx_fw_2)
 
-    return idx_fw
+def max_in_window(xc_conv_grid:np.ndarray,
+                  idx_fw_lists:tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """
+    find the centering time lag index by finding the xcorr maximum within a window defined by `idx_fw_lists`.
 
-# def generate_sliding_window(xc_conv_grid:np.ndarray,
-#                             idx_fw:tuple[int, int]) -> np.ndarray:
-#     """
-#     return list of window centres, same length as number of frequencies
-#     """
-#     idx_fw_1, idx_fw_2 = idx_fw
-#     idx_xc_max = idx_fw_1 + np.argmax(np.abs(xc_conv_grid[:, idx_fw_1:idx_fw_2]), axis=1)
-#     return idx_xc_max
 
-def generate_sliding_window(xc_conv_grid:np.ndarray,
-                            idx_fw_lists:tuple[np.ndarray, np.ndarray]) -> np.ndarray:
-    idx_xc_max = []
-    for i, (idx_fw_1, idx_fw_2) in enumerate(zip(*idx_fw_lists)):
-        idx_xc_max.append(idx_fw_1 + np.argmax(np.abs(xc_conv_grid[i, idx_fw_1:idx_fw_2])))
-    return np.array(idx_xc_max)
+    :param xc_conv_grid: 2D array of convolved CCFs for each frequency in f_list. 
+        size is `(len(f_list), nxc)`. output from `xc_mft()`
+    :type xc_conv_grid: np.ndarray
+    :param idx_fw_lists: tuple of two arrays, each containing the start and end indices. 
+        output from `calculate_idx_fw()`
+    :type idx_fw_lists: tuple[np.ndarray, np.ndarray]
+    :return: list of indices of the maximum cross-correlation for each frequency
+    :rtype: np.ndarray
+    """
+    idx_fw_1, idx_fw_2 = idx_fw_lists
+    cols = np.arange(xc_conv_grid.shape[1])
+    mask = (cols >= idx_fw_1[:, None]) & (cols < idx_fw_2[:, None])
+    masked_abs = np.where(mask, np.abs(xc_conv_grid), -np.inf)
+    idx_xc_max = np.argmax(masked_abs, axis=1)
+    return idx_xc_max
 
 def xc_mft(f_list:np.ndarray, 
            xc:np.ndarray, 
@@ -322,7 +336,8 @@ def xc_mft(f_list:np.ndarray,
            dt:float, 
            gamma:float) -> tuple[np.ndarray, np.ndarray]:
     """
-    Perform the multiple filter technique (MFT) on the CCF
+    Perform the multiple filter technique (MFT) on the CCF.
+    Feed output into `idx_xc_max()`, `xc_extract()`
 
     :type f_list: np.ndarray
     :param f_list: array of frequencies for which to perform the MFT
@@ -335,7 +350,9 @@ def xc_mft(f_list:np.ndarray,
     :type gamma: float
     :param gamma: parameter for the Gaussian filter in the MFT
     :return omega_col: array of angular frequencies corresponding to f_list
-    :return xc_conv_grid: 2D array of convolved CCFs for each frequency in f_list. size is (len(f_list), nxc)
+    :rtype: np.ndarray
+    :return xc_conv_grid: 2D array of convolved CCFs for each frequency in f_list. size is `(len(f_list), nxc)`
+    :rtype: np.ndarray
     """
     # mft_start = time.process_time_ns()
     
@@ -384,7 +401,10 @@ def xc_extract(omega_col:np.ndarray,
     :type idx_xc_max: np.ndarray
     :param idx_xc_max: array of indices of the maximum cross-correlation for each frequency
     :type xc_conv_grid: np.ndarray
-    :param xc_conv_grid: 2D array of convolved CCFs for each frequency in f_list. size is (len(f_list), nxc)
+    :param xc_conv_grid: 2D array of convolved CCFs for each frequency in f_list. 
+        size is `(len(f_list), nxc)`. output from `xc_mft()`
+    :return: arg_list: array of extracted phase information for each frequency
+    :rtype: np.ndarray
     """
     # extract_time = time.process_time_ns()
     new_t_grid = (np.arange(nxc) - idx_xc_max[:, None]) * dt
