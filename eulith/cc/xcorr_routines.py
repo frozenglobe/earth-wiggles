@@ -10,6 +10,7 @@ def ev_xcorr(ev:pd.Series,
              maxlag_ref:tuple[float, float], maxlag_ref_idkm:tuple[float, float],
              fmax:float, nfmax:int,
              guide_type:int,
+             bounds:tuple[float, float]|np.ndarray,
              verbose:bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Perform the cross-correlation for a single event
@@ -42,23 +43,34 @@ def ev_xcorr(ev:pd.Series,
     if ev.direction == 2: path1, path2 = ev.path2, ev.path1
     else: path1, path2 = ev.path1, ev.path2
     
-    try: trs, npts, _, dt = preprocess_traces(path1, path2)
+    try: trs, npts, _, dt = preprocess_traces(path1=path1, path2=path2)
     except ValueError as e: raise ValueError(f"{e}")
     
-    maxlag = calculate_maxlag(npts, intrstn_dist_km, maxlag_ref, maxlag_ref_idkm)
+    maxlag = calculate_maxlag(npts=npts, intrstn_dist_km=intrstn_dist_km, 
+                              maxlag_ref=maxlag_ref, maxlag_ref_idkm=maxlag_ref_idkm)
 
-    xc, nxc, zl_ts = xc_hann(trs, npts, maxlag, dt)
-    f_list, nf, dfmft = generate_xcf(nxc, dt, fmax, nfmax)
-    omega_col, xc_conv_grid = xc_mft(f_list, xc, nxc, dt, gamma)
-    
-    reference, bounds = generate_pvref(f_list, pvref_read)
+    xc, nxc, zl_ts = xc_hann(trs=trs, npts=npts, maxlag=maxlag, dt=dt)
+    f_list, nf, dfmft = generate_xcf(nxc=nxc, dt=dt, fmax=fmax, nfmax=nfmax)
+    omega_col, xc_conv_grid = xc_mft(f_list=f_list, xc=xc, nxc=nxc, dt=dt, gamma=gamma)
+
+    pvref = generate_pvref(f_list=f_list, pvref_read=pvref_read)
+    reference = pvref[0]
+    if not bounds: bounds = pvref[1]
     if guide_type == 1: 
         idx_xc_max = (zl_ts / dt + intrstn_dist_km / reference / dt).astype(int)
     elif guide_type == 2:
-        idx_fw = calculate_idx_fw(zl_ts, dt, intrstn_dist_km, nxc, bounds)
-        idx_xc_max = max_in_window(xc_conv_grid, idx_fw)
+        idx_fw = calculate_idx_fw(bounds=bounds, 
+                                  zl_ts=zl_ts, 
+                                  dt=dt, 
+                                  intrstn_dist_km=intrstn_dist_km, 
+                                  nxc=nxc)
+        idx_xc_max = max_in_window(xc_conv_grid=xc_conv_grid, idx_fw_lists=idx_fw)
     
-    arg_list = xc_extract(omega_col, idx_xc_max, xc_conv_grid, nxc, dt, zl_ts, dfmft, nf, gammaw)
+    arg_list = xc_extract(omega_col=omega_col, 
+                          idx_xc_max=idx_xc_max, 
+                          xc_conv_grid=xc_conv_grid, 
+                          nxc=nxc, dt=dt, zl_ts=zl_ts, 
+                          dfmft=dfmft, nf=nf, gammaw=gammaw)
 
     return f_list, arg_list, reference
 
@@ -72,6 +84,7 @@ def pair_xcorr(pair:str,
                maxlag_ref:tuple[float, float], maxlag_ref_idkm:tuple[float, float],
                fmax:float, nfmax:int,
                guide_type:int,
+               bounds:tuple[float, float]|np.ndarray, 
                verbose:bool=False,
                timeit:bool=False,
                overwrite_existing:bool=False,
@@ -118,8 +131,8 @@ def pair_xcorr(pair:str,
 
     if timeit: pair_start_time = time.time()
     
-    pair_evs_path = generate_paev_path(pairs_dir, pair, wt)
-    pair_evs, intrstn_dist_km, epidist_km = read_pair_evs(pair_evs_path)
+    pair_evs_path = generate_paev_path(master_dir=pairs_dir, pair=pair, wt=wt)
+    pair_evs, intrstn_dist_km, epidist_km = read_pair_evs(pair_evs_path=pair_evs_path)
     if isinstance(nev_max, int): pair_evs = pair_evs.head(nev_max)
     n_ev = len(pair_evs)
     write_dir = write_dir.rstrip("/")
@@ -142,21 +155,19 @@ def pair_xcorr(pair:str,
         hfile.attrs['pair'] = pair
         hfile.attrs['intrstn_dist_km'] = intrstn_dist_km
         hfile.attrs['epidist_km'] = epidist_km
-        grp = hfile[wt]
 
-        if overwrite_existing and wt in hfile:
-            evids = pair_evs['evid']
-            existing_evids = set(grp.keys()) & set(evids)
-            if existing_evids: 
-                if verbose: 
-                    print(f"[pair_xcorr] Overwriting existing events in {pair}.h5: {len(existing_evids)}")
-                for evid in existing_evids:
-                    del grp[f"{evid}"]
-        elif not overwrite_existing:
-            skip_condition = pair_evs['evid'].isin(grp.keys())
-            pair_evs = pair_evs[~skip_condition]
-            if verbose: 
-                print(f"[pair_xcorr] Skipping existing events in {pair}.h5: {skip_condition.sum()}")
+        if wt in hfile: 
+            grp = hfile[wt]
+            if overwrite_existing:
+                evids = pair_evs['evid']
+                existing_evids = set(grp.keys()) & set(evids)
+                if existing_evids: 
+                    if verbose: print(f"[pair_xcorr] Overwriting existing events in {pair}.h5: {len(existing_evids)}")
+                    for evid in existing_evids: del grp[f"{evid}"]
+            else:
+                skip_condition = pair_evs['evid'].isin(grp.keys())
+                pair_evs = pair_evs[~skip_condition]
+                if verbose: print(f"[pair_xcorr] Skipping existing events in {pair}.h5: {skip_condition.sum()}")
 
         for ev in pair_evs.itertuples():
             try: 
@@ -167,13 +178,14 @@ def pair_xcorr(pair:str,
                                                        maxlag_ref=maxlag_ref, maxlag_ref_idkm=maxlag_ref_idkm,
                                                        fmax=fmax, nfmax=nfmax,
                                                        guide_type=guide_type,
+                                                       bounds=bounds,
                                                        verbose=verbose)
             except ValueError as e:
                 print(f"    >>> {ev.evid}: {e}")
                 continue
         
             hfile.create_dataset(f"{wt}/{ev.evid}", (3, len(f_list)), 
-                                     data=np.array([f_list, arg_list, reference]))
+                                 data=np.array([f_list, arg_list, reference]))
             dset = hfile[f"{wt}/{ev.evid}"]
             dset.attrs['flim'] = (f_list[0], f_list[-1])
             dset.attrs['nf'] = len(f_list)

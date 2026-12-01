@@ -99,10 +99,9 @@ def _preprocess_traces(st: Stream,
         tr_data.append(tr.data[int((b_new - b_loc)/dt):])
     tr_len = min([len(tr) for tr in tr_data])
     tr_data = [tr[:tr_len] for tr in tr_data]
-    tr_data = [_preprocess_trace(tr, butter_filt) for tr in tr_data]
+    tr_data = [_preprocess_trace(tr=tr, butter_filt=butter_filt) for tr in tr_data]
 
-    if tr_len < 1: 
-        raise ValueError(f"Processed traces have length < 1.")
+    if tr_len < 1: raise ValueError(f"Processed traces have length < 1.")
 
     return tr_data, tr_len, b_new
 
@@ -157,9 +156,9 @@ def calculate_maxlag(npts:int,
     return maxlag
 
 def xc_hann(trs:list|tuple, 
-               npts:int,
-               maxlag:int,
-               dt:float=1.) -> tuple[np.ndarray, int, float, np.ndarray]:
+            npts:int,
+            maxlag:int,
+            dt:float=1.) -> tuple[np.ndarray, int, float, np.ndarray]:
     """
     Cross-correlate two traces and apply a Hann window; scipy routines
 
@@ -326,7 +325,7 @@ def max_in_window(xc_conv_grid:np.ndarray,
     """
     idx_fw_1, idx_fw_2 = idx_fw_lists
     cols = np.arange(xc_conv_grid.shape[1])
-    mask = (cols >= idx_fw_1[:, None]) & (cols < idx_fw_2[:, None])
+    mask = (cols >= idx_fw_1) & (cols < idx_fw_2)
     masked_abs = np.where(mask, np.abs(xc_conv_grid), -np.inf)
     idx_xc_max = np.argmax(masked_abs, axis=1)
     return idx_xc_max

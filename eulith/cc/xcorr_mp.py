@@ -1,6 +1,7 @@
 import time, os
 import multiprocessing as mp
 from pathlib import Path
+import numpy as np
 import pandas as pd
 from eulith import pair_xcorr
 
@@ -36,9 +37,11 @@ gammaw_ref_idkm = (400, 3000)
 
 gamma = 6
 
+bounds = (1.5, 99999.) # in km/s
+
 #---MP FUNCTION DEFINITIONS---#
 def read_pairs(buffer_out:mp.Queue, 
-               njob_xc, 
+               njob_xc:int, 
                pairs_df:pd.DataFrame):
     """
     read pairs from pairs_df and put them into the buffer_out queue
@@ -59,6 +62,7 @@ def pair_xcorr_mp(buffer_in:mp.Queue,
                   fmax:float, nfmax:int,
                   mineos_outpath:str,
                   guide_type:int,
+                  bounds:tuple[float, float]|np.ndarray,
                   verbose:bool,
                   overwrite_existing:bool):
     """
@@ -88,6 +92,7 @@ def pair_xcorr_mp(buffer_in:mp.Queue,
                               maxlag_ref=maxlag_ref, maxlag_ref_idkm=maxlag_ref_idkm, 
                               fmax=fmax, nfmax=nfmax, 
                               guide_type=guide_type,
+                              bounds=bounds,
                               verbose=verbose,
                               timeit=True,
                               overwrite_existing=overwrite_existing)
@@ -101,22 +106,23 @@ if __name__ == "__main__":
     print(f"Running xcorr in multiprocessing mode: {njob_xc} jobs")
     print(f"Overwriting existing files: {overwrite_existing}")
 
-    pairs_df = pd.read_csv(pairs_df_path).head(1000)
+    pairs_df = pd.read_csv(pairs_df_path)
     Path(write_dir).mkdir(parents=True, exist_ok=True) # make sure the write directory exists
     
     buffer_pairs = mp.Queue(maxsize=10)
 
     reader = mp.Process(target=read_pairs, args=(buffer_pairs, njob_xc, pairs_df))
     processor_pair = [mp.Process(target=pair_xcorr_mp, args=(buffer_pairs,
-                                                            1,
-                                                            wt, pairs_dir, write_dir,
-                                                            gamma, gammaw_ref, gammaw_ref_idkm,
-                                                            maxlag_ref, maxlag_ref_idkm,
-                                                            fmax, nfmax,
-                                                            mineos_outpath,
-                                                            1,
-                                                            verbose,
-                                                            overwrite_existing))
+                                                             1,
+                                                             wt, pairs_dir, write_dir,
+                                                             gamma, gammaw_ref, gammaw_ref_idkm,
+                                                             maxlag_ref, maxlag_ref_idkm,
+                                                             fmax, nfmax,
+                                                             mineos_outpath,
+                                                             1,
+                                                             bounds,
+                                                             verbose,
+                                                             overwrite_existing))
                     for _ in range(njob_xc)]
 
     reader.start()
