@@ -74,7 +74,7 @@ def pair_xcorr(pair:str,
                guide_type:int,
                verbose:bool=False,
                timeit:bool=False,
-               overwrite_existing:bool=True,
+               overwrite_existing:bool=False,
                nev_max:None|int=None) -> int:
 
     """
@@ -142,9 +142,9 @@ def pair_xcorr(pair:str,
         hfile.attrs['pair'] = pair
         hfile.attrs['intrstn_dist_km'] = intrstn_dist_km
         hfile.attrs['epidist_km'] = epidist_km
+        grp = hfile[wt]
 
         if overwrite_existing and wt in hfile:
-            grp = hfile[wt]
             evids = pair_evs['evid']
             existing_evids = set(grp.keys()) & set(evids)
             if existing_evids: 
@@ -152,7 +152,11 @@ def pair_xcorr(pair:str,
                     print(f"[pair_xcorr] Overwriting existing events in {pair}.h5: {len(existing_evids)}")
                 for evid in existing_evids:
                     del grp[f"{evid}"]
-            
+        elif not overwrite_existing:
+            skip_condition = pair_evs['evid'].isin(grp.keys())
+            pair_evs = pair_evs[~skip_condition]
+            if verbose: 
+                print(f"[pair_xcorr] Skipping existing events in {pair}.h5: {skip_condition.sum()}")
 
         for ev in pair_evs.itertuples():
             try: 

@@ -4,20 +4,25 @@ from pathlib import Path
 import pandas as pd
 from eulith import pair_xcorr
 
-
 for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[v] = "1"
 
-njob_xc = 8
-
-pairs_df = pd.read_csv("/space/jhyl3/prod/cc/pairs_df_50ev.csv").iloc[:1000]
-wt = "Ra"
+#---PATHS---#
+# this is the csv containing a summary of the pairs to be processed
+pairs_df_path = "/space/jhyl3/prod/cc/pairs_df_50ev.csv"
+# this is the directory where all the pairs information is stored
 pairs_dir = "/space/jhyl3/prod/cc/pairs_z10"
+# what directory do you want to write the output h5 files to?
 write_dir = "/space/jhyl3/script_tests/cc/rewrite/pvtas_prod_out_t7"
-Path(write_dir).mkdir(parents=True, exist_ok=True)
-
-# global
+# this is the path to the reference phase velocity file. currently configured to use one only
 mineos_outpath = "/space/jhyl3/script_tests/cc/mineos/test/pv_AK135_50"
 
+#---SCRIPT OPTIONS---#
+njob_xc = 8
+verbose = False
+overwrite_existing = False
+wt = "Ra"
+
+#---XCORR OPTIONS---#
 fmax = 0.5
 nfmax = 2400
 
@@ -31,6 +36,7 @@ gammaw_ref_idkm = (400, 3000)
 
 gamma = 6
 
+#---MP FUNCTION DEFINITIONS---#
 def read_pairs(buffer_out:mp.Queue, 
                njob_xc, 
                pairs_df:pd.DataFrame):
@@ -53,7 +59,8 @@ def pair_xcorr_mp(buffer_in:mp.Queue,
                   fmax:float, nfmax:int,
                   mineos_outpath:str,
                   guide_type:int,
-                  verbose:bool):
+                  verbose:bool,
+                  overwrite_existing:bool):
     """
     multiprocessing wrapper function for pair_xcorr
     
@@ -82,30 +89,38 @@ def pair_xcorr_mp(buffer_in:mp.Queue,
                               fmax=fmax, nfmax=nfmax, 
                               guide_type=guide_type,
                               verbose=verbose,
-                              timeit=True)
+                              timeit=True,
+                              overwrite_existing=overwrite_existing)
             ev_count += n_ev
             pairs_count += 1
     elapsed_time_cpu = time.process_time() - start_time_cpu
     print(f"    >> xcorr done :: {os.getpid()} :: processed {pairs_count} pairs with {ev_count} events in {elapsed_time_cpu:.2f} s")
         
 
+if __name__ == "__main__":
+    print(f"Running xcorr in multiprocessing mode: {njob_xc} jobs")
+    print(f"Overwriting existing files: {overwrite_existing}")
 
-buffer_pairs = mp.Queue(maxsize=10)
+    pairs_df = pd.read_csv(pairs_df_path).head(1000)
+    Path(write_dir).mkdir(parents=True, exist_ok=True) # make sure the write directory exists
+    
+    buffer_pairs = mp.Queue(maxsize=10)
 
-reader = mp.Process(target=read_pairs, args=(buffer_pairs, njob_xc, pairs_df))
-processor_pair = [mp.Process(target=pair_xcorr_mp, args=(buffer_pairs,
-                                                         1,
-                                                         wt, pairs_dir, write_dir,
-                                                         gamma, gammaw_ref, gammaw_ref_idkm,
-                                                         maxlag_ref, maxlag_ref_idkm,
-                                                         fmax, nfmax,
-                                                         mineos_outpath,
-                                                         1,
-                                                         False))
-                for _ in range(njob_xc)]
+    reader = mp.Process(target=read_pairs, args=(buffer_pairs, njob_xc, pairs_df))
+    processor_pair = [mp.Process(target=pair_xcorr_mp, args=(buffer_pairs,
+                                                            1,
+                                                            wt, pairs_dir, write_dir,
+                                                            gamma, gammaw_ref, gammaw_ref_idkm,
+                                                            maxlag_ref, maxlag_ref_idkm,
+                                                            fmax, nfmax,
+                                                            mineos_outpath,
+                                                            1,
+                                                            verbose,
+                                                            overwrite_existing))
+                    for _ in range(njob_xc)]
 
-reader.start()
-for p in processor_pair: p.start()
+    reader.start()
+    for p in processor_pair: p.start()
 
-for p in processor_pair: p.join()
-reader.join()
+    for p in processor_pair: p.join()
+    reader.join()
