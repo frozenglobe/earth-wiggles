@@ -151,7 +151,7 @@ def pair_xcorr(pair:str,
         print(f"Gamma windowing factor: {gammaw:.2f};")
         print(f"Writing output to: {write_h5}.")
 
-    with h5py.File(write_h5, "a") as hfile:
+    with open_h5_safe(path=write_h5, mode="a") as hfile:
         hfile.attrs['pair'] = pair
         hfile.attrs['intrstn_dist_km'] = intrstn_dist_km
         hfile.attrs['epidist_km'] = epidist_km

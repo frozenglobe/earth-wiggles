@@ -1,4 +1,4 @@
-import os
+import os, h5py
 from glob import glob
 from pathlib import Path
 from datetime import datetime as dt
@@ -601,3 +601,45 @@ def parse_akref(path:str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     ref_c = ref_c_k * 1000  # convert to m/s
 
     return ref_freq, ref_c, ref_c_k
+
+# from new xcorr
+wrap_phase = lambda phi: (phi + np.pi) % (2 * np.pi) - np.pi
+
+def unwrap_from(data, fuw, intrstn_dist_km):
+    """
+    Unwrap outward from i0 and anchor so that the value at i0 is the
+    branch of phase[i0] closest to ak_phase[i0]. From Claude.
+    """
+    f = data[0]
+    phase = data[1]
+    ref = data[2]
+    refphase = intrstn_dist_km / ref * 2*np.pi*f
+    i0 = np.argmin(np.abs(f - fuw))
+    phase = -np.asarray(phase) # NOTE NEGATIVE!!! BECAUSE XCORR??
+    fwd = np.unwrap(phase[i0:])
+    bwd = np.unwrap(phase[:i0+1][::-1])
+    u = np.concatenate([bwd[::-1][:-1], fwd])      # u[i0] == phase[i0]
+    m = np.round((refphase[i0] - u[i0]) / (2*np.pi))
+    return u + 2*np.pi*m
+
+def plot_pdiff(hfile, wt:str="Ra", save:bool=False, save_dir:str="./"):
+    intrstn_dist_km = hfile.attrs['intrstn_dist_km']
+    grp = hfile[f"{wt}"]
+    for name, ds in grp.items(): 
+        data = ds[()]
+        f, p, ref = data
+        puw = unwrap_from(data, 0.04, intrstn_dist_km)
+        refp = intrstn_dist_km / ref * 2*np.pi*f
+        pdiff = wrap_phase(puw - refp)
+        plt.scatter(f, pdiff, s=0.4, c='blue', alpha=0.1)
+    plt.axhline(0, color='k', lw=0.5)
+    plt.xlabel(r'$f$ / Hz')
+    plt.ylabel(r'$\delta \phi$ / rad')
+    plt.xscale('log')
+    plt.xlim(3e-3, 2e-1)
+    plt.ylim(-np.pi, np.pi)
+    plt.title(f"{hfile.attrs['pair']}, IS {hfile.attrs['intrstn_dist_km']:.0f} km, {len(grp)} events", fontsize=11)
+    if save: 
+        Path(save_dir).mkdir(parents=True, exist_ok=True)
+        plt.savefig(f"{save_dir.strip('/')}/pdiff_{hfile.attrs['pair']}.png", dpi=300, bbox_inches='tight')
+    plt.show()

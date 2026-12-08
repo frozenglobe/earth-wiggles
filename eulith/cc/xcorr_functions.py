@@ -1,4 +1,4 @@
-import time
+import time, os, h5py
 import numpy as np
 import pandas as pd
 from scipy.signal import windows
@@ -12,6 +12,23 @@ Adapted from the original MATLAB scripts (e.g., pvtas.m, pvts62a.m)
 """
 
 wrap_phase = lambda phi: (phi + np.pi) % (2 * np.pi) - np.pi
+
+CORRUPT_MARKERS = (
+    "bad object header version number",
+    "truncated file",
+    "unable to synchronously open file",
+)
+
+def open_h5_safe(path:str, mode:str="a"):
+    try:
+        return h5py.File(path, mode)
+    except OSError as e:
+        msg = str(e).lower()
+        if any(marker in msg for marker in CORRUPT_MARKERS) and os.path.exists(path):
+            print(f"Removing corrupted HDF5 file: {path} ({e})")
+            os.remove(path)
+            return h5py.File(path, mode)
+        raise
 
 def generate_paev_path(master_dir:str,
                        pair:str,
