@@ -6,6 +6,7 @@ import math
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from mpl_toolkits.basemap import Basemap
 
 from eulith.core import replace_60
 
@@ -642,4 +643,56 @@ def plot_pdiff(hfile, wt:str="Ra", save:bool=False, save_dir:str="./"):
     if save: 
         Path(save_dir).mkdir(parents=True, exist_ok=True)
         plt.savefig(f"{save_dir.strip('/')}/pdiff_{hfile.attrs['pair']}.png", dpi=300, bbox_inches='tight')
+    plt.show()
+
+def plot_europe(to_plot:pd.DataFrame,
+                plot_paths:bool=True,
+                save_path:str=None):
+
+    s1 = to_plot['pair'].apply(lambda x: x.split("_")[0])
+    s2 = to_plot['pair'].apply(lambda x: x.split("_")[1])
+    sta1 = pd.DataFrame({'sta': s1, 'lat': to_plot['s1lat'], 'lon': to_plot['s1lon']})
+    sta2 = pd.DataFrame({'sta': s2, 'lat': to_plot['s2lat'], 'lon': to_plot['s2lon']})
+    all_sta = pd.concat([sta1, sta2]).drop_duplicates('sta').reset_index(drop=True)
+
+    aprx_cntr = (20, 53)
+
+    fig = plt.figure(figsize=(10,10))
+    map = plt.subplot2grid((1,1),(0,0))
+
+    m = Basemap(projection='lcc', resolution='i',
+                width=5200000,height=4600000,
+                rsphere=6371200.,
+                lat_0=aprx_cntr[1], lon_0=aprx_cntr[0]-2,
+                area_thresh=6000.)
+    m.drawmapboundary(fill_color='#99ffff', zorder=0, linewidth=1.2)
+    m.fillcontinents(color='white',lake_color='#99ffff', zorder=1)
+    m.drawcoastlines(linewidth=0.5, zorder=5)
+    m.drawcountries(linewidth=0.3, color='gray', zorder=6)
+    parallels = np.arange(-90, 90, 5.)
+    meridians = np.arange(-180, 180, 10.)
+    m.drawparallels(parallels, zorder=2, color='gray', alpha=0.5, labels=[False,True,True,False])
+    m.drawmeridians(meridians, zorder=2, color='gray', alpha=0.5, labels=[True,False,False,True])
+
+    m.scatter(all_sta['lon'], all_sta['lat'], latlon=True, marker='^', color='red', s=20, zorder=7, edgecolor='none')
+
+    if plot_paths:
+        for row in to_plot.itertuples():
+            try:
+                m.drawgreatcircle(row.s1lon, row.s1lat, row.s2lon, row.s2lat, color='blue', linewidth=0.2, alpha=0.5, zorder=4)
+            except: continue
+
+    m.drawmapscale(
+        lon=-20, lat=60,           # Lon/Lat position to place the scale bar
+        lon0=aprx_cntr[0], # Reference lon where scale is exact (use map center)
+        lat0=aprx_cntr[1], # Reference lat where scale is exact (use map center)
+        length=400,                   # Length of scale bar in km
+        units='km',
+        barstyle='fancy',             # Options: 'fancy' (alternating black/white) or 'simple'
+        fontsize=10,
+        zorder=15                     # Keep zorder high so it draws over map layers
+    )
+
+    plt.title("Interstation pairs - coverage", fontsize=11)
+    if save_path: plt.savefig(save_path, dpi=300, bbox_inches='tight')
     plt.show()

@@ -37,6 +37,12 @@ gammaw_ref_idkm = (400, 3000)
 
 gamma = 6
 
+# window centering
+    # 1: use supplied reference (give in `mineos_outpath`, line 18)
+    # 2: find the xc maximum in given velocity bounds, either supplied as is, 
+    #    or if None, creates variable bounds around the supplied reference.
+    #    The original method uses `bounds = (1.5, 99999.)`. 
+guide_type = 1
 bounds = (1.5, 99999.) # in km/s
 
 #---MP FUNCTION DEFINITIONS---#
@@ -119,7 +125,7 @@ if __name__ == "__main__":
                                                              maxlag_ref, maxlag_ref_idkm,
                                                              fmax, nfmax,
                                                              mineos_outpath,
-                                                             1,
+                                                             guide_type,
                                                              bounds,
                                                              verbose,
                                                              overwrite_existing))
