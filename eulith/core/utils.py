@@ -439,3 +439,15 @@ def gcmax(v1:tuple, v2:tuple, incoord:str='sph', outcoord:str='sph'):
 
     return out
 
+def slice_csvdf(path:str, 
+                new_path:str, 
+                slice:tuple[int, int]):
+    """
+    Slice a csv file according to the index (and hence bypass any header ambiguity)
+    """
+    if path == new_path: raise ValueError(f"Input and output paths are the same: {path}")
+    Path(new_path).parent.mkdir(parents=True, exist_ok=True)
+    df = pd.read_csv(path)
+    df_slice = df.iloc[slice[0]:slice[1]]
+    df_slice.to_csv(new_path, index=False)
+    return
